@@ -8,6 +8,7 @@ const { record, pruneHistory } = require('./stats');
 const { notifySite, processQueue } = require('./notify');
 const { siteActive } = require('../helpers/active-scope');
 const { confirmFromPeer } = require('./monitor-peer');
+const { confirmFailure } = require('./monitor-confirmation');
 
 const MINUTE = 60000;
 const checks = new Set();
@@ -50,17 +51,12 @@ async function checkOne(site, { scheduled = false } = {}) {
     if (!live(site)) return false;
     const currentlyDown = site.incidents?.at(-1) && !site.incidents.at(-1).end;
     if (!result.up && !currentlyDown && !inMaintenance(site)) {
-      const retry = await ping(site.url, options);
-      if (!live(site)) return false;
-      if (retry.up) result = retry;
-      else {
-        const peer = await confirmFromPeer(site, options);
-        if (peer?.up) {
-          result = { ...retry, reason: 'REGIONAL_DIFFERENCE', confirmation: 'regional' };
-        } else {
-          result = { ...retry, confirmation: peer ? 'secondary' : 'primary' };
-        }
-      }
+      result = await confirmFailure(result, {
+        probe: () => ping(site.url, options),
+        confirmPeer: () => confirmFromPeer(site, options),
+        isLive: () => live(site)
+      });
+      if (!result) return false;
     }
     if (!live(site)) return false;
     if (scheduled) {
